@@ -191,49 +191,6 @@ DB <- local({
   )
 })
 
-if(FALSE){ # NOTE: original example of use # TODO: Remove
-  if(!exists('dataset_list')){
-    board <- pins::board_connect(cache = '/dev/shm/pins')
-    t0 <- Sys.time()
-    dataset_list <- pins::pin_read(board, 'isabel.glauss@boehringer-ingelheim.com/dataset_list')
-    t1 <- Sys.time() # 31.62 seconds
-    message(sprintf('Read data in %.2f seconds', t1-t0))
-    dataset_list <- setNames(list(dataset_list), '1378-P02/stable/SDTM')
-  }
-  
-  reshaped_data <- structure_and_contents_from_data(dataset_list)
-  pin_content_path <- tempfile(fileext = '.tar')
-  save_split_data_as_single_tar_file(reshaped_data, pin_content_path)
-  pins::pin_upload(board, paths = pin_content_path, name = '1378-0020-parquet')
-  unlink(pin_content_path)
-  
-  t0 <- Sys.time()
-  tar_path <- pins::pin_download(board, 'miguel.lechon.ext@boehringer-ingelheim.com/1378-0020-parquet')
-  t1 <- Sys.time()
-  message(sprintf('Read data in %.2f seconds', t1-t0)) # 120 MB downloaded in 0.48 seconds
-  
-  folder <- tempfile(pattern = 'dir', tmpdir = '/dev/shm')
-  t0 <- Sys.time()
-  utils::untar(tar_path, exdir = folder)
-  t1 <- Sys.time()
-  message(sprintf('Untar took %.2f seconds', t1-t0)) # 0.08 seconds
-  
-  unlink(tar_path) # recovers memory of original .tar file sitting in memory
-  
-  times <- numeric(0)
-  for(i in seq_len(30)){
-    print(i)
-    t0 <- Sys.time()
-    data <- data_from_structure_and_contents(folder)
-    t1 <- Sys.time()
-    message(sprintf('Loaded parquet files in %.2f seconds', t1-t0)) # 8.24 seconds (slower sometimes, depending on load)
-    times <- c(times, t1-t0)
-  }
-  print(mean(times))
-  
-  unlink(folder, recursive = TRUE) # TODO: on.exit
-}
-
 #' Save data to destination as a single bundle of data
 #'
 #' @param data data
@@ -260,7 +217,7 @@ if(run_local_example){
   dir.create('/tmp/data_tree')
   
   #path <- '/tmp/data_tree/file.tar'
-  path <- 'miguel.lechon.ext@boehringer-ingelheim.com/cars_example'
+  path <- 'user_name@connect_server.domain/cars_example'
   
   store_data_bundle(data_orig, path)
   data_loaded <- load_data_bundle(path)
