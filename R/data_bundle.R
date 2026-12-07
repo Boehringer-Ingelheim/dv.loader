@@ -318,18 +318,18 @@ DB <- local({
   )
 })
 
-#" Save data to destination as a single bundle of data
-#"
-#" @param data data
-#" @param destination destination
-#" @export
+#' Save data to destination as a single bundle of data
+#'
+#' @param data data
+#' @param destination destination
+#' @export
 store_data_bundle <- DB[["public"]][["store_data_bundle"]] # TODO: Proper docs
 
-#" Load data from origin
-#"
-#" @param origin origin
-#" @return contents of the bundle
-#" @export
+#' Load data from origin
+#'
+#' @param origin origin
+#' @return contents of the bundle
+#' @export
 load_data_bundle <- DB[["public"]][["load_data_bundle"]] # TODO: Proper docs
 
 # TODO: Remove
