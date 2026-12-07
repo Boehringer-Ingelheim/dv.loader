@@ -2,17 +2,17 @@ DB <- local({
   ROW_NAMES_BACKUP_FIELD <- "__db_row_names__"
 
   AVAILABLE_CPU_COUNT <- local({
-    # use whatever base R thinks is the correct value:
+    # 1 - use whatever base R thinks is the correct value:
     res <- parallel::detectCores() 
      
-    # if cgroups is set up (common for docker containers), use that instead:
+    # 2 - if cgroups is set up (common for docker containers), use that instead:
     if (file.exists("/sys/fs/cgroup/cpu.max")) {
       # see "cpu.max" on https://docs.kernel.org/admin-guide/cgroup-v2.html
       max_period <- strsplit(readLines("/sys/fs/cgroup/cpu.max", warn = FALSE), " ")[[1]]
       if (max_period[[1]] != "max")  res <- (floor(as.numeric(val[[1]]) / as.numeric(val[[2]])))
     }
    
-    # if the environment provides an explicit hint to OpenMP, use that instead:
+    # 3 - if the environment provides an explicit hint to OpenMP, use that instead:
     omp_num_threads <- as.integer(Sys.getenv("OMP_NUM_THREADS"))
     if (is.finite(omp_num_threads) && omp_num_threads > 0L) res <- omp_num_threads
     
@@ -33,23 +33,25 @@ DB <- local({
     return(res)
   }
   
-  structure_and_contents_from_data <- function(data) {
-    # take arbitrarily nested list (a tree) of datatrames and produce a list with:
+  structure_and_contents_from_data <- function(data, reduce_memory_footprint) {
+    # take arbitrarily nested list (a tree) of data.frames and produce a list with:
     # - a skeleton where all data.frames have been shortened to zero rows while preserving their attributes
-    # - a list of the unabridged dataframes as discovered while traversing the tree in preorder
+    # - a list of the unabridged data.frames as discovered while traversing the tree in preorder
     res_df <- list()
     res_structure <- NULL
     
     if (is.data.frame(data)) {
-      for (i_col in seq_len(ncol(data))){
-        data_and_summary <- dv.loader::reduce_column_memory_footprint(data[[i_col]])
-        data[[i_col]] <- data_and_summary[["data"]]
+      if (isTRUE(reduce_memory_footprint)) {
+        for (i_col in seq_len(ncol(data))){
+          data_and_summary <- reduce_column_memory_footprint(data[[i_col]])
+          data[[i_col]] <- data_and_summary[["data"]]
+        }
       }
       res_df <- list(data)
       res_structure <- structure_from_data_frame(data)
     } else if (is.list(data)) {
       for (i in seq_along(data)){
-        sub_res <- structure_and_contents_from_data(data[[i]])
+        sub_res <- structure_and_contents_from_data(data[[i]], reduce_memory_footprint)
         res_df <- c(res_df, sub_res[["df"]])
         data[[i]] <- sub_res[["structure"]]
       }
@@ -69,7 +71,7 @@ DB <- local({
     return(file_names)
   }
   
-  save_split_data_as_single_tar_file <- function(data, full_destination_path) {
+  save_split_data_as_single_tar_file <- function(data, full_destination_path, show_progress) {
     # takes output from `structure_and_contents_from_data` and serializes it as a .tar file to `full_destination_path`
     stopifnot(setequal(names(data), c("df", "structure")))
     
@@ -89,81 +91,37 @@ DB <- local({
     dataframe_fnames <- get_dataframe_fnames(length(dfs))
     df_paths <- file.path(folder, dataframe_fnames)
     
-    cat("Writing data bundle:\n")
-    pb_max <- length(dfs) + 1 # one for each data.frames; one for the tar step
-    pb <- utils::txtProgressBar(min = 0, max = pb_max, style = 3); on.exit(close(pb), add = TRUE, after = FALSE)
+    if (show_progress) {
+      cat("Writing data bundle:\n")
+      pb_max <- length(dfs) + 1 # one for each data.frames; one for the tar step
+      pb <- utils::txtProgressBar(min = 0, max = pb_max, style = 3); on.exit(close(pb), add = TRUE, after = FALSE)
+    }
    
-    # NOTE: we don"t expose this as a parameter because it will be unnecessary when we move to `qdata`
+    # NOTE: we don't expose this as a parameter because it will be unnecessary when we move to `qs2::qdata`
     ASSUMED_CLIENT_CPU_COUNT <- 2L 
     
     for (i in seq_along(dfs)){
       arrow::write_ipc_file(x = dfs[[i]], sink = df_paths[[i]],
                             chunk_size = ceiling(nrow(dfs[[i]]) / ASSUMED_CLIENT_CPU_COUNT),
                             compression = "zstd", compression_level = 0)
-      
-      utils::setTxtProgressBar(pb, i)
+      if (show_progress) utils::setTxtProgressBar(pb, i)
     }
     
     cwd <- setwd(folder); on.exit(setwd(cwd), add = TRUE, after = FALSE)
     
     utils::tar(full_destination_path, c("version.txt", "structure.rds", dataframe_fnames))
-    utils::setTxtProgressBar(pb, pb_max)
+    if (show_progress) utils::setTxtProgressBar(pb, pb_max)
     
     return(NULL)
   }
   
-  data_from_structure_and_contents <- function(folder) {
-    restore_attrs <- function(df, df0) {
-      for (i in seq_along(df0)) attributes(df[[i]]) <- attributes(df0[[i]])
-      attributes(df) <- attributes(df0)
-      attr(df, ROW_NAMES_BACKUP_FIELD) <- NULL
-      attr(df, "row.names") <- attr(df0, ROW_NAMES_BACKUP_FIELD)
-      
-      return(df)
-    }
-    
-    attach_df_to_structure <- function(st, in_out) {
-      if (is.data.frame(st)) {
-        paths <- in_out[["paths"]]; if (length(paths) < 1) stop(sprintf("Ran out of data for structure"))
-        path <- paths[[1]]; in_out[["paths"]] <- paths[-1]
-        df <- arrow::read_ipc_file(file = path, as_data_frame = TRUE, mmap = TRUE)
-        st <- restore_attrs(df, st)
-      } else if (is.list(st)) {
-        for (i in seq_along(st)) st[[i]] <- attach_df_to_structure(st[[i]], in_out)
-      } else {
-        stop(sprintf("Unsupported type %s"), typeof(st))
-      }
-      
-      return(st)
-    }
-    
-    fnames <- list.files(folder)
-    
-    metadata_fnames <- c("version.txt", "structure.rds")
-    fname_count <- length(fnames)
-    dataframe_count <- max(0L, fname_count - 2L)
-    expected_fnames <- c(metadata_fnames, get_dataframe_fnames(dataframe_count))
-    stopifnot(setequal(fnames, expected_fnames))
-    
-    version <- readLines(file.path(folder, "version.txt"))
-    stopifnot(version == "1")
-    
-    structure_path <- file.path(folder, "structure.rds")
-    res <- readRDS(structure_path)
-    in_out <- new.env(parent = emptyenv())
-    in_out[["paths"]] <- file.path(folder, setdiff(fnames, metadata_fnames))
-    opts <- options(arrow.use_altrep = FALSE); on.exit(options(opts), add = TRUE, after = FALSE)
-    arrow::set_cpu_count(AVAILABLE_CPU_COUNT)
-    arrow::set_io_thread_count(AVAILABLE_CPU_COUNT)
-    res <- attach_df_to_structure(res, in_out)
-    if (length(in_out[["paths"]])) stop(sprintf("Excess data for structure"))
-    return(res)
-  }
-  
   data_from_structure_and_contents_raw <- function(files_raw) {
     restore_attrs <- function(df, df0) {
+      # column attributes # NOTE: This is slow and justifies the move to `qs2::qdata`
       for (i in seq_along(df0)) attributes(df[[i]]) <- attributes(df0[[i]])
-      attributes(df) <- attributes(df0)
+
+      # data.frame attributes
+      attributes(df) <- attributes(df0)                               
       attr(df, ROW_NAMES_BACKUP_FIELD) <- NULL
       attr(df, "row.names") <- attr(df0, ROW_NAMES_BACKUP_FIELD)
       
@@ -173,10 +131,7 @@ DB <- local({
     attach_raw_df_to_structure <- function(st) {
       if (is.data.frame(st)) {
         if (g_next_file_idx > length(files_raw)) stop(sprintf("Ran out of data for structure"))
-        t0 <- Sys.time()
         df <- arrow::read_ipc_file(file = files_raw[[g_next_file_idx]], as_data_frame = TRUE, mmap = TRUE)
-        t1 <- Sys.time()
-        dataframe_time <<- dataframe_time + (t1 - t0)
         g_next_file_idx <<- g_next_file_idx + 1
         st <- restore_attrs(df, st)
       } else if (is.list(st)) {
@@ -196,31 +151,22 @@ DB <- local({
     expected_fnames <- c(metadata_fnames, get_dataframe_fnames(dataframe_count))
     stopifnot(setequal(fnames, expected_fnames))
    
-    t0 <- Sys.time() 
     con <- rawConnection(files_raw[["version.txt"]])
     version <- readLines(con)
     close(con)
     stopifnot(version == "1")
-    t1 <- Sys.time()
-    message(sprintf("Time spent in version.txt parsing: %.2f\n", t1 - t0))
     
-    t0 <- Sys.time() 
     con <- gzcon(rawConnection(files_raw[["structure.rds"]]))
     res <- readRDS(con)
     close(con)
-    t1 <- Sys.time()
-    message(sprintf("Time spent in structure.rds parsing: %.2f\n", t1 - t0))
     
     files_raw[["version.txt"]] <- NULL
     files_raw[["structure.rds"]] <- NULL
     
     g_next_file_idx <- 1L
-    dataframe_time <- 0
     
     opts <- options(arrow.use_altrep = FALSE); on.exit(options(opts), add = TRUE, after = FALSE)
     res <- attach_raw_df_to_structure(res)
-    
-    message(sprintf("Time spent in dataframe parsing: %.2f\n", dataframe_time))
     
     if (g_next_file_idx < length(files_raw)) stop(sprintf("Excess data for structure"))
     return(res)
@@ -232,12 +178,15 @@ DB <- local({
     one_at_sign_regexp <- "^[^@]*@[^@]*$"
     if (grepl(one_at_sign_regexp, s)) {
       res <- "pin"
-      require("pins")
+      if (!requireNamespace("pins", quietly = TRUE)) {
+        stop('Please, install.packages("pins")')
+      }
     }
     return(res)
   }
   
-  store_data_bundle <- function(data, destination) {
+  store_data_bundle <- function(data, destination, reduce_memory_footprint = TRUE, show_progress = FALSE) {
+    # NOTE: We `reduce_memory_footprint` by default. user preprocessing may introduce variables of suboptimal types.
     destination_kind <- guess_storage_kind(destination)
     
     final_destination <- destination 
@@ -248,8 +197,8 @@ DB <- local({
       stopifnot(destination_kind == "file")
     }
     
-    reshaped_data <- structure_and_contents_from_data(data)
-    save_split_data_as_single_tar_file(reshaped_data, destination)
+    reshaped_data <- structure_and_contents_from_data(data, reduce_memory_footprint)
+    save_split_data_as_single_tar_file(reshaped_data, destination, show_progress)
     
     if (destination_kind == "pin") {
       board <- pins::board_connect()
@@ -299,10 +248,7 @@ DB <- local({
     raw_contents <- readBin(con = origin, what = "raw", n = file.size(origin))
     # NOTE: If we move away from the `.tar` bundle to `.qdata`, we could just check `raw_contents` for a file type signature
     #       and load that with `qs2::qd_deserialize()` to avoid all these memory copies
-    t0 <- Sys.time()
     raw_files <- untar_raw(raw_contents)
-    t1 <- Sys.time()
-    message(sprintf("Time untaring: %.2f\n", t1 - t0))
     data <- data_from_structure_and_contents_raw(raw_files)
     
     return(data)
@@ -318,36 +264,18 @@ DB <- local({
   )
 })
 
-#' Save data to destination as a single bundle of data
+#' Save nested list of data.frames as a single bundle of data to destination file or to {pins} pin 
 #'
-#' @param data data
-#' @param destination destination
+#' @param data data `[list]` Nested list of data.frames
+#' @param destination `[character]` Path to destination file or {pins} pin
+#' @param reduce_memory_footprint `[logical]` Re-encode dataframe variables using lighter types whenever possible
+#' @param show_progress `[logical]` Display bundling progress with a progress bar
 #' @export
-store_data_bundle <- DB[["public"]][["store_data_bundle"]] # TODO: Proper docs
+store_data_bundle <- DB[["public"]][["store_data_bundle"]]
 
-#' Load data from origin
+#' Load nested list of data.frames from file or {pins} pin
 #'
-#' @param origin origin
-#' @return contents of the bundle
+#' @param origin origin `[character]` Path to origin file or {pins} pin
+#' @return Contents of the bundle
 #' @export
-load_data_bundle <- DB[["public"]][["load_data_bundle"]] # TODO: Proper docs
-
-# TODO: Remove
-run_local_example <- FALSE
-if (run_local_example) {
-  df <- cars
-  attr(df, "label") <- "Classic `cars` dataset"
-  attr(df[["speed"]], "label") <- "Speed (mph)"
-  attr(df[["dist"]], "label") <- "Stopping distance (ft)"
-  
-  data_orig <- list(cars1 = df, cars2 = df, cars3 = list(cars31 = df, cars32 = df))
-  unlink("/tmp/data_tree", recursive = TRUE)
-  dir.create("/tmp/data_tree")
-  
-  #path <- "/tmp/data_tree/file.tar" #nolint
-  path <- "user_name@connect_server.domain/cars_example"
-  
-  store_data_bundle(data_orig, path)
-  data_loaded <- load_data_bundle(path)
-  print("Data loaded")
-}
+load_data_bundle <- DB[["public"]][["load_data_bundle"]]

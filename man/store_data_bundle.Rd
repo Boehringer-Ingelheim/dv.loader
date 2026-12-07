@@ -2,15 +2,24 @@
 % Please edit documentation in R/data_bundle.R
 \name{store_data_bundle}
 \alias{store_data_bundle}
-\title{Save data to destination as a single bundle of data}
+\title{Save nested list of data.frames as a single bundle of data to destination file or to {pins} pin}
 \usage{
-store_data_bundle(data, destination)
+store_data_bundle(
+  data,
+  destination,
+  reduce_memory_footprint = TRUE,
+  show_progress = FALSE
+)
 }
 \arguments{
-\item{data}{data}
+\item{data}{data \verb{[list]} Nested list of data.frames}
 
-\item{destination}{destination}
+\item{destination}{\verb{[character]} Path to destination file or {pins} pin}
+
+\item{reduce_memory_footprint}{\verb{[logical]} Re-encode dataframe variables using lighter types whenever possible}
+
+\item{show_progress}{\verb{[logical]} Display bundling progress with a progress bar}
 }
 \description{
-Save data to destination as a single bundle of data
+Save nested list of data.frames as a single bundle of data to destination file or to {pins} pin
 }
