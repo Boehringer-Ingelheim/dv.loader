@@ -7,7 +7,7 @@
 load_data_bundle(origin)
 }
 \arguments{
-\item{origin}{origin \verb{[character]} Path to origin file or {pins} pin}
+\item{origin}{\verb{[character]} Path to origin file or {pins} pin}
 }
 \value{
 Contents of the bundle

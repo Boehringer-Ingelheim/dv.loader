@@ -12,7 +12,7 @@ store_data_bundle(
 )
 }
 \arguments{
-\item{data}{data \verb{[list]} Nested list of data.frames}
+\item{data}{\verb{[list]} Nested list of data.frames}
 
 \item{destination}{\verb{[character]} Path to destination file or {pins} pin}
 
