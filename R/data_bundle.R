@@ -165,6 +165,7 @@ DB <- local({
     
     g_next_file_idx <- 1L
     
+    old_cpu_count <- arrow::set_cpu_count(AVAILABLE_CPU_COUNT); on.exit(arrow::set_cpu_count(old_cpu_count), add = TRUE, after = FALSE)
     opts <- options(arrow.use_altrep = FALSE); on.exit(options(opts), add = TRUE, after = FALSE)
     res <- attach_raw_df_to_structure(res)
     
@@ -264,18 +265,18 @@ DB <- local({
   )
 })
 
-#' Save nested list of data.frames as a single bundle of data to destination file or to {pins} pin 
+#' Save nested list of data.frames as a single bundle of data to destination file or to `{pins}` pin 
 #'
 #' @param data `[list]` Nested list of data.frames
-#' @param destination `[character]` Path to destination file or {pins} pin
+#' @param destination `[character]` Path to destination file or name of `{pins}` pin
 #' @param reduce_memory_footprint `[logical]` Re-encode dataframe variables using lighter types whenever possible
 #' @param show_progress `[logical]` Display bundling progress with a progress bar
 #' @export
 store_data_bundle <- DB[["public"]][["store_data_bundle"]]
 
-#' Load nested list of data.frames from file or {pins} pin
+#' Load nested list of data.frames from file or `{pins}` pin
 #'
-#' @param origin `[character]` Path to origin file or {pins} pin
+#' @param origin `[character]` Path to origin file or name of `{pins}` pin
 #' @return Contents of the bundle
 #' @export
 load_data_bundle <- DB[["public"]][["load_data_bundle"]]

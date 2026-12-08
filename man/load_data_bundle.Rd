@@ -2,16 +2,16 @@
 % Please edit documentation in R/data_bundle.R
 \name{load_data_bundle}
 \alias{load_data_bundle}
-\title{Load nested list of data.frames from file or {pins} pin}
+\title{Load nested list of data.frames from file or \code{{pins}} pin}
 \usage{
 load_data_bundle(origin)
 }
 \arguments{
-\item{origin}{\verb{[character]} Path to origin file or {pins} pin}
+\item{origin}{\verb{[character]} Path to origin file or name of \code{{pins}} pin}
 }
 \value{
 Contents of the bundle
 }
 \description{
-Load nested list of data.frames from file or {pins} pin
+Load nested list of data.frames from file or \code{{pins}} pin
 }
