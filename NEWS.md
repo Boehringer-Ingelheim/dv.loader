@@ -1,3 +1,7 @@
+# dv.loader 2.4.0-9001
+
+- Support for faster loading through data bundles (`store_data_bundle()` and `load_data_bundle()`).
+
 # dv.loader 2.4.0-9000
 
 - Added `sas_empty_strings_to_na` argument to `load_data()` and `load_files()` to control new

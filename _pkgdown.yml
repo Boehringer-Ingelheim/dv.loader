@@ -19,6 +19,8 @@ reference:
   - contents: 
     - load_data
     - load_files
+    - store_data_bundle
+    - load_data_bundle
   - title: Helper functions
   - contents: 
     - collect_data_list_paths
